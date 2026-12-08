@@ -2504,8 +2504,10 @@ function toMenu() {
 }
 $('btnMenu').addEventListener('click', toMenu);
 
-function lockLandscape() { try { if (screen.orientation && screen.orientation.lock) { var pr = screen.orientation.lock('landscape'); if (pr && pr.catch) pr.catch(function () {}); } } catch (e) {} }
+function goFull() { try { var d = document.documentElement; if (document.fullscreenElement || document.webkitFullscreenElement) return; var f = d.requestFullscreen || d.webkitRequestFullscreen; if (f) { var pr = f.call(d, { navigationUI: 'hide' }); if (pr && pr.catch) pr.catch(function () {}); } } catch (e) {} }
+function lockLandscape() { goFull(); try { if (screen.orientation && screen.orientation.lock) { var pr = screen.orientation.lock('landscape'); if (pr && pr.catch) pr.catch(function () {}); } } catch (e) {} }
 $('btnRot').addEventListener('click', function () { $('rotate').classList.add('off'); });
+document.addEventListener('pointerup', function () { goFull(); }, { passive: true });
 function startGame() {
   lockLandscape(); initAudio(); reset(); computePlane();
   $('ovStart').hidden = true; $('ovEnd').hidden = true; $('ovPause').hidden = true;
