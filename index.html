@@ -235,7 +235,9 @@ canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%
   .joy { left: max(14px, env(safe-area-inset-left, 0px)); bottom: max(14px, env(safe-area-inset-bottom, 0px)); width: 112px; height: 112px; }
   .controls { position: fixed; z-index: 6; right: max(12px, env(safe-area-inset-right, 0px)); bottom: max(10px, env(safe-area-inset-bottom, 0px)); width: min(40vw, 320px); grid-template-columns: 1fr 1fr; gap: 6px; }
   .controls .fire { grid-column: 1 / -1; padding: 14px; }
-  .wbtn { padding: 6px 9px 11px; background: rgba(14,20,17,.82); }
+  .wbtn { padding: 6px 9px 11px; background: rgba(14,20,17,.82); grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px; align-items: center; }
+  .wn { font-size: 12px; line-height: 1.15; overflow-wrap: anywhere; }
+  .wc { position: static; grid-column: 2; grid-row: 1; font-size: 12px; }
   .wd { display: none; }
   .ctl2 { position: fixed; z-index: 6; left: max(140px, calc(env(safe-area-inset-left, 0px) + 130px)); bottom: max(10px, env(safe-area-inset-bottom, 0px)); width: min(34vw, 330px); gap: 5px; }
   .tgl { padding: 8px 4px; font-size: 10.5px; background: rgba(14,20,17,.82); }
@@ -332,6 +334,7 @@ canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%
       <button id="btnCam" type="button">Kamera: Taktis</button>
       <button id="btnPause" type="button">Jeda</button>
       <button id="btnSound" type="button">Suara: ON</button>
+      <button id="btnMusic" type="button">Musik: ON</button>
     </div>
   </footer>
 </main>
@@ -436,6 +439,7 @@ var ROADW = CFG.roadW;
 
 /* ---------- Data toko ---------- */
 var SD = {
+  heli:   { name: 'Helikopter Serbu', desc: 'Helikopter bersenjata mengorbit zona evakuasi dan menembaki zombie dari udara. Zombie tidak bisa menjangkaunya (maks. 2)', cost: 2600, hp: 1, rate: 0.11, dmg: 0.5, range: 250, acc: 0.72, sfx: 'hmg', veh: 'air' },
   rifle:  { name: 'Prajurit Infanteri', desc: 'Senapan serbu M4, jarak menengah', cost: 120, hp: 45, rate: 0.55, dmg: 0.7,  range: 140, acc: 0.8,  sfx: 'rifle',  veh: false },
   mg:     { name: 'Penembak MG',        desc: 'Senapan mesin ringan M249, rentetan cepat', cost: 360, hp: 55, rate: 0.11, dmg: 0.28, range: 155, acc: 0.6,  sfx: 'mg',     veh: false },
   sniper: { name: 'Penembak Jitu',      desc: 'Senapan runduk M110, jarak jauh, daya besar', cost: 420, hp: 35, rate: 1.6,  dmg: 3,    range: 320, acc: 0.95, sfx: 'sniper', veh: false },
@@ -466,6 +470,7 @@ var ITEMS = [
   { id: 'buy_hum',    tab: 'pas', grp: 'Kendaraan lapis baja', kind: 'buy', unit: 'hum' },
   { id: 'buy_apc',    tab: 'pas', grp: 'Kendaraan lapis baja', kind: 'buy', unit: 'apc' },
   { id: 'buy_tank',   tab: 'pas', grp: 'Kendaraan lapis baja', kind: 'buy', unit: 'tank' },
+  { id: 'buy_heli',   tab: 'pas', grp: 'Dukungan udara', kind: 'buy', unit: 'heli' },
   { id: 'so_train', tab: 'pas', grp: 'Peningkatan infanteri', name: 'Latihan tempur',   desc: '+15% daya dan kecepatan tembak infanteri', max: 5, cost: [160, 260, 420, 650, 980] },
   { id: 'so_armor', tab: 'pas', grp: 'Peningkatan infanteri', name: 'Rompi pelindung',  desc: '+30% ketahanan infanteri',                 max: 4, cost: [140, 230, 370, 580] },
   { id: 've_armor', tab: 'pas', grp: 'Peningkatan kendaraan', name: 'Baja tambahan',    desc: '+25% ketahanan kendaraan',                 max: 4, cost: [300, 480, 760, 1150] },
@@ -499,7 +504,54 @@ function initAudio() {
     noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
     var d = noiseBuf.getChannelData(0);
     for (var i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    startBgm();
   } catch (e) { ac = null; }
+}
+
+/* ---------- Musik latar (sintesis, tanpa berkas) ---------- */
+var musicOn = true, bgmTimer = null, bgmNext = 0, bgmStep = 0, bgmGain = null;
+function mf(n) { return 440 * Math.pow(2, (n - 69) / 12); }
+function bgmTone(type, f, t, dur, vol, lp, att) {
+  var o = ac.createOscillator(), g = ac.createGain(), n = bgmGain, a = att || 0.01;
+  o.type = type; o.frequency.setValueAtTime(f, t);
+  g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  if (lp) { var fl = ac.createBiquadFilter(); fl.type = 'lowpass'; fl.frequency.value = lp; o.connect(fl); fl.connect(g); } else o.connect(g);
+  g.connect(n); o.start(t); o.stop(t + dur + 0.05);
+}
+function bgmNoise(t, dur, vol, type, freq) {
+  var s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  s.buffer = noiseBuf; f.type = type; f.frequency.value = freq;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  s.connect(f); f.connect(g); g.connect(bgmGain); s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.02);
+}
+var BG_ROOT = [45, 41, 38, 40], BG_THIRD = [3, 4, 3, 4];
+function bgmPlay(step, t) {
+  var bar = (step >> 4) & 3, s = step & 15, root = BG_ROOT[bar], th = BG_THIRD[bar];
+  var hot = (typeof boss !== 'undefined' && boss) ? 1 : 0;
+  if (s === 0) {
+    bgmTone('triangle', mf(root + 12), t, 3.4, 0.07, 900, 0.6); bgmTone('triangle', mf(root + 12 + th), t, 3.4, 0.05, 900, 0.7); bgmTone('sine', mf(root + 19), t, 3.4, 0.045, 0, 0.8);
+  }
+  if (s === 0 || s === 6 || s === 10 || (hot && s === 14)) bgmTone('sawtooth', mf(root), t, s === 0 ? 0.7 : 0.3, 0.16, 260, 0.012);
+  if (!(s & 1)) { var seq = [0, 7, 12, th + 12, 7, 12, th + 12, 19], nn = seq[(s >> 1) & 7] + root + 24; bgmTone('triangle', mf(nn), t, 0.28, hot ? 0.06 : 0.04, 2400, 0.005); }
+  if (s === 0 || s === 8 || (hot && (s === 4 || s === 12))) {
+    var o = ac.createOscillator(), g = ac.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(130, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.14);
+    g.gain.setValueAtTime(0.4, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2); o.connect(g); g.connect(bgmGain); o.start(t); o.stop(t + 0.22);
+  }
+  if (hot ? true : (s & 1)) bgmNoise(t, 0.05, hot ? 0.035 : 0.02, 'highpass', 7500);
+  if (hot && (s === 4 || s === 12)) bgmNoise(t, 0.16, 0.08, 'bandpass', 1900);
+}
+function bgmSched() {
+  if (!ac || ac.state !== 'running') { if (ac) bgmNext = ac.currentTime + 0.1; return; }
+  if (!musicOn || muted) { bgmNext = ac.currentTime + 0.1; return; }
+  if (bgmNext < ac.currentTime) bgmNext = ac.currentTime + 0.05;
+  var hot = (typeof boss !== 'undefined' && boss), spd = (hot ? 112 : 92);
+  while (bgmNext < ac.currentTime + 0.3) { bgmPlay(bgmStep, bgmNext); bgmNext += 60 / spd / 4; bgmStep++; }
+}
+function startBgm() {
+  if (!ac || bgmTimer) return;
+  bgmGain = ac.createGain(); bgmGain.gain.value = 0.55; bgmGain.connect(ac.destination);
+  bgmNext = ac.currentTime + 0.1; bgmTimer = setInterval(bgmSched, 90);
+  document.addEventListener('visibilitychange', function () { try { if (document.hidden) ac.suspend(); else ac.resume(); } catch (e) {} });
 }
 var SFXP = {
   b40: [0.07, 2600, 0.1], h105: [0.4, 700, 0.3], rifle: [0.05, 3400, 0.035], mg: [0.04, 2900, 0.03], hmg: [0.06, 1800, 0.06],
@@ -1981,6 +2033,71 @@ function updateShells(dt) {
   }
 }
 
+/* ---------- Helikopter bantuan ---------- */
+var helis = [], MAXHELI = 2;
+function buildHeli() {
+  var root = new THREE.Group(), body = lam(0x3d4b3a), dark = lam(0x1d2420), glass = new THREE.MeshLambertMaterial({ color: 0x7fb0c8 }), metal = lam(0x2b2f2d);
+  function add(geo, mat, x, y, z, sx, sy, sz, parent) { var m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); if (sx) m.scale.set(sx, sy, sz); (parent || root).add(m); return m; }
+  var sph = new THREE.SphereGeometry(1, 14, 10), bx = new THREE.BoxGeometry(1, 1, 1), cy = new THREE.CylinderGeometry(1, 1, 1, 10);
+  add(sph, body, 0, 0, 0, 3.6, 3.4, 9);                 // badan
+  add(sph, glass, 0, 0.7, 6.2, 2.7, 2.4, 3.6);          // kokpit kaca
+  var boom = add(cy, body, 0, 0.9, -10.5, 0.9, 12, 0.9); boom.rotation.x = Math.PI / 2;   // ekor
+  add(bx, body, 0, 3, -16, 0.35, 4.5, 3.2);             // sirip
+  add(bx, dark, 0, 1.2, -16.2, 0.4, 0.3, 4);
+  add(cy, dark, 0, 3.7, 0, 0.45, 1.6, 0.45);            // tiang rotor
+  var rotor = new THREE.Group(); rotor.position.set(0, 4.5, 0); root.add(rotor);
+  add(bx, dark, 0, 0, 0, 25, 0.12, 1.3, rotor); add(bx, dark, 0, 0, 0, 1.3, 0.12, 25, rotor);
+  var tail = new THREE.Group(); tail.position.set(0.9, 3.4, -16); root.add(tail);
+  add(bx, dark, 0, 0, 0, 0.1, 5.2, 0.45, tail); add(bx, dark, 0, 0, 0, 0.1, 0.45, 5.2, tail);
+  add(bx, metal, -2.6, -2.7, 1.5, 0.3, 0.3, 8); add(bx, metal, 2.6, -2.7, 1.5, 0.3, 0.3, 8);   // ski
+  add(bx, metal, -2.6, -1.8, 3, 0.25, 1.8, 0.25); add(bx, metal, 2.6, -1.8, 3, 0.25, 1.8, 0.25);
+  add(bx, body, -4.2, -0.5, 0.5, 3, 0.35, 2); add(bx, body, 4.2, -0.5, 0.5, 3, 0.35, 2);        // sayap pendek
+  add(cy, dark, -5, -0.9, 1.6, 0.45, 3.4, 0.45).rotation.x = Math.PI / 2; add(cy, dark, 5, -0.9, 1.6, 0.45, 3.4, 0.45).rotation.x = Math.PI / 2;  // pod senjata
+  var muz = new THREE.Object3D(); muz.position.set(0, -2.2, 8); root.add(muz);
+  var gun = add(cy, dark, 0, -2.0, 6.2, 0.25, 3, 0.25); gun.rotation.x = Math.PI / 2;
+  var flash = new THREE.Mesh(new THREE.SphereGeometry(0.9, 6, 5), new THREE.MeshBasicMaterial({ color: 0xffe9a0, transparent: true, opacity: 0.9 })); flash.visible = false; muz.add(flash);
+  var nav = new THREE.Mesh(new THREE.SphereGeometry(0.35, 6, 5), new THREE.MeshBasicMaterial({ color: 0xff3a2a })); nav.position.set(0, 3.9, -17); root.add(nav);
+  root.scale.set(1.5, 1.5, 1.5);
+  return { root: root, rotor: rotor, tail: tail, muzzle: muz, flash: flash, nav: nav };
+}
+function addHeli() {
+  if (helis.length >= MAXHELI) return false;
+  var idx = helis.length, m = buildHeli(), rad = 95 + idx * 45;
+  var h = { m: m, ang: idx * Math.PI + 0.7, rad: rad, dir: idx % 2 ? -1 : 1, x: 0, z: 0, y: 70 + idx * 12, yaw: 0, cd: 0.4, tg: null, tgT: 0, fl: 0 };
+  h.x = Math.cos(h.ang) * rad; h.z = Math.sin(h.ang) * rad;
+  m.root.position.set(h.x, h.y, h.z); scene.add(m.root); helis.push(h);
+  return true;
+}
+function clearHelis() { for (var i = 0; i < helis.length; i++) scene.remove(helis[i].m.root); helis = []; }
+function updateHelis(dt) {
+  var SH = { dmg: 0.5, rate: 0.11, range: 250, acc: 0.72 }, gm = 1 + 0.15 * lv('ve_gun'), i, j;
+  for (i = 0; i < helis.length; i++) {
+    var h = helis[i]; h.ang += h.dir * dt * (46 / h.rad); h.cd -= dt; h.tgT -= dt; h.fl = Math.max(0, h.fl - dt);
+    var nx = Math.cos(h.ang) * h.rad, nz = Math.sin(h.ang) * h.rad, vx = nx - h.x, vz = nz - h.z;
+    if (vx || vz) h.yaw = Math.atan2(vx, vz);
+    h.x = nx; h.z = nz;
+    // pilih target: bos dulu, lalu zombie terdekat ke zona evakuasi dalam jangkauan
+    if (h.tgT <= 0 || !h.tg || h.tg.dead || zombies.indexOf(h.tg) < 0) {
+      h.tg = null; h.tgT = 0.5; var best = 1e9, z, d, dl;
+      for (j = 0; j < zombies.length; j++) {
+        z = zombies[j]; d = Math.hypot(z.x - h.x, z.z - h.z); if (d > SH.range) continue;
+        dl = Math.hypot(z.x, z.z) - (z.boss ? 400 : 0); if (dl < best) { best = dl; h.tg = z; }
+      }
+    }
+    var r = h.m.root, bob = Math.sin(time * 1.6 + i) * 1.4;
+    r.position.set(h.x, h.y + bob, h.z); r.rotation.y = h.yaw; r.rotation.z = -h.dir * 0.16; r.rotation.x = 0.05;
+    h.m.rotor.rotation.y += dt * 38; h.m.tail.rotation.x += dt * 45; h.m.nav.visible = ((time * 1.6) % 1) < 0.2;
+    h.m.flash.visible = h.fl > 0;
+    if (h.tg && h.cd <= 0) {
+      h.cd = SH.rate * (1 + (Math.random() - 0.5) * 0.3) / (1 + 0.15 * lv('ve_gun')); h.fl = 0.05;
+      r.updateMatrixWorld(true); h.m.muzzle.getWorldPosition(_v1);
+      var hit = Math.random() < SH.acc;
+      _v2.set(h.tg.x + (hit ? 0 : rr(-10, 10)), hit ? 10 : 5, h.tg.z + (hit ? 0 : rr(-10, 10)));
+      tracerLine(_v1, _v2); sfx('hmg');
+      if (hit) hurtZombie(h.tg, SH.dmg * gm, true);
+    }
+  }
+}
 /* ---------- Popup di atas layar ---------- */
 var popPool = [];
 (function () { var host = $('pops'); for (var i = 0; i < 18; i++) { var el = document.createElement('div'); el.className = 'pop'; el.hidden = true; host.appendChild(el); popPool.push({ el: el, active: false, x: 0, z: 0, t: 0 }); } })();
@@ -2018,7 +2135,7 @@ function clearWorld() {
   for (i = 0; i < corpses.length; i++) removeCorpse(corpses[i]);
   zombies = []; corpses = []; boss = null;
   for (i = 0; i < units.length; i++) { var u = units[i]; u.slot.used = false; scene.remove(u.m.root); disposeBar(u.m.bar); if (u.m.flash && u.m.flash.material) u.m.flash.material.dispose(); }
-  units = []; ctl = null; mode = 'gunship';
+  units = []; ctl = null; mode = 'gunship'; clearHelis();
   for (i = 0; i < shells.length; i++) scene.remove(shells[i].m);
   shells = [];
   for (i = 0; i < decals.length; i++) decals[i].visible = false;
@@ -2069,7 +2186,7 @@ function update(dt) {
     if (spawnT <= 0 && zombies.length < 90) { spawnZombie(); toSpawn--; spawnT += Math.max(0.2, 1.4 - 0.08 * wave); }
   }
   if (updateZombies(dt)) return;
-  updateUnits(dt); updateShells(dt); updateCorpses(dt); updateFx(dt); updateTracers(dt);
+  updateUnits(dt); updateHelis(dt); updateShells(dt); updateCorpses(dt); updateFx(dt); updateTracers(dt);
 
   if (inter > 0) {
     inter -= dt;
@@ -2095,6 +2212,7 @@ function itemState(it) {
   var cost = itemCost(it);
   if (it.kind === 'buy') {
     var sd = SD[it.unit];
+    if (it.unit === 'heli') return helis.length >= MAXHELI ? { label: 'PENUH', ok: false } : { label: '$' + cost, ok: credits >= cost };
     if (sd.veh ? countVeh() >= MAXVEH : countInf() >= MAXSOLD) return { label: 'PENUH', ok: false };
     return { label: '$' + cost, ok: credits >= cost };
   }
@@ -2125,7 +2243,7 @@ function renderShop() {
       left.appendChild(pips);
     } else if (it.kind === 'buy') {
       var sd = SD[it.unit], own = document.createElement('div'); own.className = 'own';
-      own.textContent = 'Dimiliki: ' + countKind(it.unit) + (sd.veh ? ' (kendaraan ' + countVeh() + '/' + MAXVEH + ')' : ' (infanteri ' + countInf() + '/' + MAXSOLD + ')'); left.appendChild(own);
+      if (it.unit === 'heli') own.textContent = 'Dimiliki: ' + helis.length + '/' + MAXHELI; else own.textContent = 'Dimiliki: ' + countKind(it.unit) + (sd.veh ? ' (kendaraan ' + countVeh() + '/' + MAXVEH + ')' : ' (infanteri ' + countInf() + '/' + MAXSOLD + ')'); left.appendChild(own);
     } else if (it.id === 'med_surv') {
       var o2 = document.createElement('div'); o2.className = 'own'; o2.textContent = 'Penyintas: ' + surv + '/20'; left.appendChild(o2);
     }
@@ -2133,7 +2251,7 @@ function renderShop() {
     var st = itemState(it); b.textContent = st.label; b.disabled = !st.ok;
     row.appendChild(left); row.appendChild(b); list.appendChild(row);
   });
-  $('shInfo').textContent = 'Infanteri ' + countInf() + '/' + MAXSOLD + ' · Kendaraan ' + countVeh() + '/' + MAXVEH + ' · Penyintas ' + surv + '/20';
+  $('shInfo').textContent = 'Infanteri ' + countInf() + '/' + MAXSOLD + ' · Kendaraan ' + countVeh() + '/' + MAXVEH + ' · Heli ' + helis.length + '/' + MAXHELI + ' · Penyintas ' + surv + '/20';
 }
 function buyItem(id) {
   var it = null, i;
@@ -2141,7 +2259,7 @@ function buyItem(id) {
   if (!it) return;
   var st = itemState(it); if (!st.ok) return;
   var cost = itemCost(it);
-  if (it.kind === 'buy') { if (!addUnit(it.unit)) return; }
+  if (it.kind === 'buy') { if (it.unit === 'heli') { if (!addHeli()) return; } else if (!addUnit(it.unit)) return; }
   else if (it.kind === 'cons') {
     if (it.id === 'med_surv') surv = Math.min(20, surv + 3);
     else for (i = 0; i < units.length; i++) units[i].hp = units[i].max;
@@ -2355,6 +2473,9 @@ function drawRadar() {
     g.fillStyle = !typed ? '#ff5446' : z.type === 'runner' ? '#ffd24a' : z.type === 'brute' ? '#ff8a2a' : '#ff5446';
     var zs = (z.type === 'brute' && typed ? 2.8 : 1.7) * rdpr; g.fillRect(c + zx - zs / 2, c + zz2 - zs / 2, zs, zs);
   }
+  for (i = 0; i < helis.length; i++) {
+    var hx = c + helis[i].x * k, hz = c + helis[i].z * k; g.fillStyle = '#4ac8ff'; g.beginPath(); g.moveTo(hx, hz - 3.6 * rdpr); g.lineTo(hx + 3 * rdpr, hz + 2.6 * rdpr); g.lineTo(hx - 3 * rdpr, hz + 2.6 * rdpr); g.closePath(); g.fill();
+  }
   for (i = 0; i < units.length; i++) {
     u = units[i]; var ux = c + u.x * k, uz = c + u.z * k;
     if (u.veh) { g.fillStyle = '#4ac8ff'; g.fillRect(ux - 2.2 * rdpr, uz - 2.2 * rdpr, 4.4 * rdpr, 4.4 * rdpr); }
@@ -2474,6 +2595,7 @@ function setPause(p) {
 }
 $('btnPause').addEventListener('click', function () { setPause(state === 'play'); });
 $('btnResume').addEventListener('click', function () { setPause(false); });
+$('btnMusic').addEventListener('click', function () { musicOn = !musicOn; $('btnMusic').textContent = 'Musik: ' + (musicOn ? 'ON' : 'MATI'); });
 $('btnSound').addEventListener('click', function () { muted = !muted; $('btnSound').textContent = 'Suara: ' + (muted ? 'MATI' : 'ON'); });
 function toggleCam() {
   camMode = 1 - camMode;
