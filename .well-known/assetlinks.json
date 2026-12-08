@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "io.github.anascraft17.twa",
+        "sha256_cert_fingerprints": ["86:7C:79:20:E5:67:0C:78:9D:00:1C:98:34:DF:1B:D8:A7:9D:29:1E:9A:AA:6B:D2:71:08:2B:ED:D9:F0:CF:6E"]
+      }
+    }]
